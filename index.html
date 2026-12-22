@@ -97,9 +97,14 @@ img{-webkit-touch-callout:none}
 #intro small{font-size:clamp(18px,2.5vw,38px);color:#ffefbd}
 #skipPrize{justify-self:center;margin-top:2vh;min-height:54px;min-width:150px;font-size:clamp(19px,2vw,32px)}
 #game.waiting{visibility:hidden}
+#bgToggle{position:absolute;left:max(16px,env(safe-area-inset-left));bottom:max(17px,env(safe-area-inset-bottom));z-index:4;min-height:52px;min-width:52px;padding:0 12px;background:linear-gradient(#a21326,#740919);color:#fff1bd;border:2px solid #ffdc84;box-shadow:0 3px #6d0e1a,0 4px 14px #48101745;font-size:16px}
+#bgToggle svg{width:25px;height:25px}
+#bgToggle[aria-pressed=true]{background:#5d1224;color:#ffe7b4}
+#bgToggle span:empty{display:none}
 </style></head>
 <body><main id="app">
 <canvas id="sky"></canvas>
+<button type="button" id="bgToggle" aria-label="背景音樂靜音" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18 5a9 9 0 0 1 0 14"/></svg><span id="bgHint"></span></button>
 <section id="home"><button id="syncStatus" data-do="status"></button><div class="brand">CESO ✦ 2027</div><h1><i>新</i>年<span>對對</span>碰</h1>
 <div id="cast"></div><div class="stage"><button id="start" class="gold" data-do="join" data-icon="play">開始遊戲</button>
 <div class="menu"><button data-do="ranking" data-icon="cup">排行榜</button><button data-do="settings" data-icon="gear">設定</button></div></div></section>
@@ -162,7 +167,42 @@ let data={salt,iv:b64(iv),pub:b64(await s.exportKey('spki',pair.publicKey)),box:
 save('pin',data);auth=data;return pair.privateKey}
 async function login(pin,authData=auth){let auth=authData;let s=crypto.subtle,k=await getKey(pin,auth.salt);return s.importKey('pkcs8',await s.decrypt({name:'AES-GCM',iv:bytes(auth.iv)},k,bytes(auth.box)),rsa,false,['decrypt'])}
 async function hideID(id){let s=crypto.subtle,k=await s.importKey('spki',bytes(auth.pub),rsa,false,['encrypt']);return b64(await s.encrypt({name:rsa.name},k,enc.encode(id)))}
-function unlock(){try{audio ||=new (window.AudioContext||window.webkitAudioContext)();if(audio.state!=='running')audio.resume().catch(()=>{})}catch{}}
+let muted=read('bgMuted',false)===true;
+function unlock(gesture=true){
+ try{
+ if(!audio){audio=new (window.AudioContext||window.webkitAudioContext)();audio.onstatechange=refreshMusic}
+ if(gesture&&audio.state!=='running')audio.resume().then(refreshMusic).catch(paintMusic)
+ }catch{}
+}
+function paintMusic(){
+ const home=pageName==='home',btn=$('bgToggle'),waiting=!muted&&cfg.music>0&&audio?.state!=='running';
+ btn.hidden=!home&&!(pageName==='game'&&['preview','cover','play'].includes(state));
+ btn.setAttribute('aria-pressed',String(muted));
+ btn.setAttribute('aria-label',muted?'取消背景音樂靜音':waiting?'播放背景音樂':'背景音樂靜音');
+ $('waves').setAttribute('d',muted?'M16 9l6 6M22 9l-6 6':waiting?'M16 7l6 5-6 5z':'M15.5 8.5a5 5 0 0 1 0 7M18 5a9 9 0 0 1 0 14');
+ $('bgHint').textContent=home?(muted?'已靜音':waiting?'播放音樂':''):''
+}
+function refreshMusic(){
+ paintMusic();
+ if(testing)return;
+ if(document.hidden||muted||!cfg.music||audio?.state!=='running'||!(pageName==='home'||pageName==='game'&&['intro','preview','cover','play'].includes(state))){
+ if(bus)quiet();return
+ }
+ if(!bus)music(cfg.music);else bus.gain.value=cfg.music/100
+}
+function enableMusic(e){
+ if(document.hidden||muted||pageName!=='home'||$('bgToggle').contains(e.target))return;
+ unlock();refreshMusic()
+}
+$('bgToggle').onclick=()=>{
+ const pending=cfg.music>0&&audio?.state!=='running';
+ muted=muted||pending?false:true;
+ try{save('bgMuted',muted)}catch{}
+ if(!muted){unlock();if(!cfg.music)notify('背景音樂音量為 0，請在設定調高音量。')}
+ refreshMusic()
+};
+for(const type of ['pointerup','touchend','keydown','click'])document.addEventListener(type,enableMusic,{capture:true,passive:true});
+window.addEventListener('pageshow',refreshMusic);
 function note(f,t=0,d=.2,v=.18,out=null,shape='sine'){
 if(!audio||!v)return;
 let o=audio.createOscillator(),g=audio.createGain(),a=audio.currentTime+t;o.type=shape;o.frequency.value=f;
@@ -209,10 +249,10 @@ function box(title,body,actions,submit){
 closeBox();$(pageName).setAttribute('inert','');$('dialog').innerHTML='<h2 id="title">'+title+'</h2>'+body+'<p id="error" class="error" role="alert"></p><div class="actions">'+actions+(submit?'<button class="red" type="submit">'+submit[0]+'</button>':'')+'</div>';$('layer').hidden=false;$('layer').scrollTop=$('dialog').scrollTop=0;
 $('dialog').onsubmit=async e=>{e.preventDefault();if(!submit)return;let id=serial,form=$('dialog'),buttons=[...form.querySelectorAll('button')];if(buttons.some(b=>b.disabled))return;buttons.forEach(b=>b.disabled=true);$('error').textContent='';try{await submit[1]()}catch(e){if(id===serial&&$('error'))$('error').textContent=e.message||'請重試'}finally{buttons.forEach(b=>b.disabled=false)}};
 }
-function show(id){closeBox();pageName=id;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!==id);$('celebrate').hidden=true}
+function show(id){closeBox();pageName=id;refreshMusic();document.querySelectorAll('section').forEach(e=>e.hidden=e.id!==id);$('celebrate').hidden=true}
 function later(fn,t){let v=serial;waiters.push(setTimeout(()=>{if(v===serial)fn()},t))}
 let lastDigit,skipPrize=null;
-function leave(){$('intro').hidden=true;$('game').classList.remove('waiting');skipPrize=null;if(group)cfg=group.config;clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
+function leave(){$('intro').hidden=true;$('game').classList.remove('waiting');skipPrize=null;if(group)cfg=group.config;clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];if(testing)quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
 const pinField=(id,label)=>'<label class="field" for="'+id+'">'+label+'</label><input type="password" id="'+id+'" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" pattern="[0-9]{6,12}" required>';
 function gate(target){
 if(!window.crypto?.subtle)return box('需要安全連線','<p>請用 Safari 透過 HTTPS 開啟遊戲，以保護學生資料。</p>',homeBtn);
@@ -231,11 +271,11 @@ unlock();let encrypted=await hideID(id);await ready;if(document.hidden){leave();
 let timer,deck,first,count,endTime,remain,prior,miss,roundStart;
 const timeStr=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 function start(){roundEpoch=group?.epoch;
-show('game');$('game').classList.add('waiting');lastDigit=0;count=0;first=miss=null;$('pairs').textContent='0 / 20';
+state='intro';show('game');$('game').classList.add('waiting');lastDigit=0;count=0;first=miss=null;$('pairs').textContent='0 / 20';
 deck=Array.from({length:40},(_,i)=>i%20);for(let i=39;i;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
 deck.forEach((id,i)=>{let b=document.createElement('button');b.className='tile';b.dataset.id=id;b.setAttribute('aria-label','卡牌 '+(i+1));b.innerHTML='<span class="inner"><span class="face back"></span><span class="face front">'+img(id)+'</span></span>';b.onclick=()=>flip(b);if(cfg.pre)b.classList.add('open');$('board').append(b)});
 setPhase('intro',3);timer=setInterval(tick,50);tick()}
-function setPhase(s,t){state=s;endTime=performance.now()+t*1000;$('phase').textContent=s==='preview'?'記住位置':s==='cover'?'準備':'剩餘時間'}
+function setPhase(s,t){state=s;refreshMusic();endTime=performance.now()+t*1000;$('phase').textContent=s==='preview'?'記住位置':s==='cover'?'準備':'剩餘時間'}
 function tick(){
 if(!['intro','preview','cover','play'].includes(state))return;let now=performance.now(),r=Math.max(0,endTime-now);
 if(state==='intro'){
@@ -249,7 +289,7 @@ if(state==='intro'){
  }
  return
  }
- $('intro').hidden=true;$('game').classList.remove('waiting');sound([880,1175]);music(cfg.music);
+ $('intro').hidden=true;$('game').classList.remove('waiting');sound([880,1175]);
  roundStart=Date.now();setPhase(cfg.pre?'preview':'play',cfg.pre||cfg.seconds);return tick()
 }
 if(miss&&now>=miss.until){miss.cards.forEach(b=>b.classList.remove('open','miss'));miss=null}
@@ -269,9 +309,9 @@ $('pairs').textContent=++count+' / 20';sound([659,880,1175]);if(count===20)finis
 else{miss={until:performance.now()+540,cards:[a,b]};a.classList.add('miss');b.classList.add('miss');sound([330,247])}}
 function pause(){
 if(!['intro','preview','cover','play'].includes(state))return;tick();$('intro').hidden=true;if(state==='result')return;
-prior=state;let now=performance.now();remain=endTime-now;if(miss)miss.left=miss.until-now;state='paused';quiet();$('board').style.visibility='hidden';pauseBox()}
+prior=state;let now=performance.now();remain=endTime-now;if(miss)miss.left=miss.until-now;state='paused';quiet();paintMusic();$('board').style.visibility='hidden';pauseBox()}
 function pauseBox(){box('遊戲暫停','<p>成功配對 '+count+' / 20 組</p><p class="hint">計時已暫停，繼續後會保留目前進度。</p>',btn('quit','返回主頁')+btn('resume','繼續遊戲','red','play'))}
-function resume(){if(state!=='paused')return;unlock();closeBox();$('board').style.visibility='';state=prior;let t=performance.now();endTime=t+remain;if(miss)miss.until=t+miss.left;if(state!=='intro')music(cfg.music);tick()}
+function resume(){if(state!=='paused')return;unlock();closeBox();$('board').style.visibility='';state=prior;let t=performance.now();endTime=t+remain;if(miss)miss.until=t+miss.left;refreshMusic();tick()}
 function tier(n){return cfg.awards&&['A','B','C'].find(k=>cfg[k]&&n>=cfg[k])||''}
 const dateFmt=new Intl.DateTimeFormat('zh-HK',{timeZone:'Asia/Hong_Kong',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function rankView(current=null,auto=false){
@@ -288,7 +328,7 @@ function cheer(title,big,sub,prize=false){
 let el=$('celebrate');el.className=prize?'prize':'';el.innerHTML='<h2>'+title+'</h2><strong>'+big+'</strong><p>'+sub+'</p>';el.hidden=false;burst();later(()=>{burst(fx.width*.2,fx.height*.45,60);burst(fx.width*.8,fx.height*.45,60)},350);
 sound(prize?[523,659,784,1047,1319,1568,2093]:[392,494,587,784,988],.115)}
 function finish(){
-if(state!=='play')return;state='result';clearInterval(timer);quiet();$('pause').disabled=true;
+if(state!=='play')return;state='result';clearInterval(timer);quiet();paintMusic();$('pause').disabled=true;
 let ms=Math.round(cfg.seconds*1000-Math.max(0,endTime-performance.now()));$('time').textContent=timeStr(Math.ceil((cfg.seconds*1000-ms)/1000));let prize=tier(count);
 latest={...player,ms,at:Date.now(),started:roundStart,pairs:count,prize,limit:cfg.seconds,preview:cfg.pre};player=null;if(group){latest.uid=randomHex();if(roundEpoch===group.epoch){group.queue.push(latest);persistGroup();badge();syncNow()}else notify('排行榜已重設，此局不列入新榜。')}if(!group||roundEpoch===group.epoch)rows.push(latest);rows.sort((a,b)=>b.pairs-a.pairs||a.ms-b.ms||a.at-b.at);
 if(!group)try{save('rows',rows)}catch{notify('儲存失敗，此局只保留至重新載入。請通知工作人員。')}
@@ -345,8 +385,8 @@ clear:()=>{if(!admin)return;if(group)return adminChange('reset');try{save('rows'
 let lockTimer;function touch(){clearTimeout(lockTimer);if(pageName==='prefs')lockTimer=setTimeout(leave,120000)}
 document.addEventListener('pointerdown',touch);document.addEventListener('keydown',touch);
 document.addEventListener('click',e=>{let b=e.target.closest('[data-do]');if(!b||b.disabled||(!$('layer').hidden&&!$('layer').contains(b)))return;actions[b.dataset.do]?.();touch()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();if(pageName==='prefs'||$('sid')||$('pin'))leave();quiet()}});
-window.addEventListener('pagehide',()=>{pause();if(pageName==='prefs')leave()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();if(pageName==='prefs'||$('sid')||$('pin'))leave();quiet()}else refreshMusic()});
+window.addEventListener('pagehide',()=>{pause();quiet();if(pageName==='prefs')leave()});
 window.addEventListener('resize',()=>{if(innerHeight>innerWidth)pause()});
 const endpoint='https://ceso-match-sync-27.engaginggame128.chatgpt.site/sync';
 const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -417,7 +457,7 @@ async function updateCloud(){
  }while(true)
  if(changed){
  persistGroup();rows=sorted([...g.results,...g.queue]);
- if(state==='idle'&&pageName!=='prefs'&&$('layer').hidden)cfg=g.config;
+ if(state==='idle'&&pageName!=='prefs'&&$('layer').hidden){cfg=g.config;refreshMusic()}
  if(pageName==='ranks'&&state==='idle'){let top=$('list').scrollTop;rankView();$('list').scrollTop=top}
  if(reset)notify('主辦方已重設排行榜。')
  }
@@ -503,6 +543,7 @@ actions.checkSync=async()=>{
  finally{working=false}
 };
 if(group){hydrate();syncNow()}
+if(!muted&&cfg.music)unlock(false);refreshMusic();
 badge();
 setInterval(()=>{if(group&&!document.hidden)syncNow()},5000);
 window.addEventListener('online',syncNow);
