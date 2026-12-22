@@ -339,15 +339,18 @@ async function unseal(s,label,str){
 async function callSync(s,p){
  const abort=new AbortController(),t=setTimeout(()=>abort.abort(),10000);
  try{
- const r=await fetch(endpoint,{method:'POST',body:JSON.stringify({...p,room:s.room}),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:abort.signal});
+ const r=await fetch(endpoint,{method:'POST',body:JSON.stringify({...p,room:s.room}),credentials:'omit',referrerPolicy:'strict-origin',cache:'no-store',signal:abort.signal});
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('同步服務未能連接。');if(!r.ok)throw Error(r.status===409?'內容已更新，請重新開啟設定。':r.status===404?'找不到活動，請核對配對碼。':'同步服務未能連接。');
  return await r.json()
+ }catch(e){
+ if(e.name==='AbortError'||e instanceof TypeError||e instanceof SyntaxError)throw Error('無法連接雲端。請檢查 Wi-Fi，或改用其他網絡後再試。')
+ throw e
  }finally{clearTimeout(t)}
 }
 let group=read('group',null),linkKey,online=false,busy=null,editRev,roundEpoch,working=false;
 const sorted=list=>list.sort((a,b)=>b.pairs-a.pairs||a.ms-b.ms||a.at-b.at||a.uid.localeCompare(b.uid));
 function badge(){
- $('syncStatus').textContent=!group?'本機模式 · 配對':(online?'已連線':'未連線')+(group.queue.length?' · '+group.queue.length+' 局待同步':online?' · 共用排行榜':' · 暫存於本機');
+ $('syncStatus').textContent=!group?'本機模式 · 配對':group.pending?'活動待上載 · 重試':(online?'已連線':'未連線')+(group.queue.length?' · '+group.queue.length+' 局待同步':online?' · 共用排行榜':' · 暫存於本機');
  $('syncHint').textContent=group?'共用模式 · 設定會在下一局套用至所有已配對裝置。活動後請匯出及清空紀錄。':'本機模式 · 設定及紀錄只儲存於此裝置。';
  $('syncBtn').textContent=group?'配對碼':'雲端配對'
 }
@@ -358,8 +361,20 @@ function hydrate(){
  auth=group.vault.auth;cfg=group.config;rows=sorted([...group.results,...group.queue]);badge()
 }
 const ownerToken=async()=>dec.decode(await crypto.subtle.decrypt({name:rsa.name},admin,bytes(group.vault.owner)));
+async function registerRoom(g,s){
+ const payload={op:'create',ownerHash:g.pending,vault:await seal(s,'vault',g.vault),config:await seal(s,'settings',g.config)};
+ await callSync(s,payload)
+}
+function readyText(){
+ const el=$('pairState');
+ if(el&&group)el.textContent=group.pending?'配對碼已儲存在本機，正在重試連線。顯示「可配對」後才可在其他裝置使用。':'可配對 · 活動已儲存至雲端'
+}
 async function updateCloud(){
  let g=group,s=linkKey??=await session(g.code),changed=false,reset=false;
+ if(g.pending){
+ await registerRoom(g,s);
+ g.pending=null;persistGroup();readyText();badge()
+ }
  do{
  let v=await callSync(s,{op:'read',after:g.after,revision:g.revision,epoch:g.epoch});
  if(group!==g)return;
@@ -399,10 +414,10 @@ function pairing(){
  if(auth&&!admin)return actions.settings();
  if(group){
  if(!admin)return;
- box('裝置配對','<p>在其他 iPad 點選「本機模式 · 配對」，輸入以下配對碼和本活動的主辦方 PIN。</p><p id="codeText" style="font:700 20px monospace;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere"></p><p class="hint">只供工作人員使用。請勿分享給玩家。</p>',btn('close','完成','red'));
+ box('裝置配對','<p>在其他 iPad 點選「配對」→「加入活動」，輸入配對碼及活動 PIN。</p><p id="codeText" style="font:700 20px monospace;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere"></p><p id="pairState" role="status"></p><p class="hint">只供工作人員使用。請勿分享給玩家。</p>',btn('retrySync','重試連線')+btn('close','完成','red'));readyText();
  $('codeText').textContent=group.code.match(/.{4}/g).join(' ');return
  }
- box('共用排行榜','<p>第一部 iPad 建立活動，其餘裝置加入同一活動。原有本機紀錄會獨立保留，不會上載。</p><p class="hint">建立活動會沿用這部 iPad 的 PIN 及已儲存設定。</p>',(admin?cancel:homeBtn)+btn('pair','加入活動','red')+(admin?btn('createGroup','建立活動'):btn('settings','設定 PIN')))
+ box('共用排行榜','<p>第一部 iPad 建立活動，其餘裝置加入同一活動。原有本機紀錄會獨立保留，不會上載。</p><p class="hint">建立活動會沿用這部 iPad 的 PIN 及已儲存設定。</p><p id="checkResult" role="status"></p>',btn('checkSync','測試連線')+(admin?cancel:homeBtn)+btn('pair','加入活動','red')+(admin?btn('createGroup','建立活動'):btn('settings','設定 PIN')))
 }
 function pairEvent(create){
  if(group||create&&!admin)return;
@@ -410,17 +425,17 @@ function pairEvent(create){
  box(create?'建立共用活動':'加入共用活動',create?'<p>將建立全新的排行榜。請保管好配對碼及主辦方 PIN。</p>':'<label class="field" for="pairCode">活動配對碼</label><input id="pairCode" autocomplete="off" autocorrect="off" spellcheck="false" required maxlength="50">'+pinField('eventPin','活動主辦方 PIN'),admin?cancel:homeBtn,[create?'確認建立':'確認加入',async()=>{
  let code=create?randomHex(16):$('pairCode').value.toLowerCase().replace(/[\s-]/g,'');
  if(!/^[a-f0-9]{32}$/.test(code))throw Error('請輸入完整的 32 位配對碼。');
- let s=await session(code),vault,config,epoch=1,revision=1,unlockKey=admin;
+ let pending=null,s=await session(code),vault,config,epoch=1,revision=1,unlockKey=admin;
  if(create){
  const owner=randomHex();vault={auth,owner:await hideID(owner)};config=cfg;
- await callSync(s,{op:'create',owner,vault:await seal(s,'vault',vault),config:await seal(s,'settings',cfg)})
+ pending=await hash(owner)
  }else{
  const data=await callSync(s,{op:'read',pair:true});
  vault=await unseal(s,'vault',data.vault);config=await unseal(s,'settings',data.config);epoch=data.epoch;revision=data.revision;
  try{unlockKey=await login($('eventPin').value,vault.auth)}catch{throw Error('活動 PIN 不正確。')}
  }
  if(v!==serial||document.hidden)return;
- let g={code,vault,config,epoch,revision,queue:[],results:[],after:0};
+ let g={pending,code,vault,config,epoch,revision,queue:[],results:[],after:0};
  save('group',g);group=g;linkKey=s;hydrate();latest=null;leave();syncNow();
  if(create){admin=unlockKey;settings();pairing()}else notify('已加入共用活動。')
  }])
@@ -442,9 +457,24 @@ async function adminChange(op,c){
 }
 function disconnect(){
  if(!admin||!group)return;
- if(group.queue.length)return notify('尚有未同步的紀錄，請先連線。');
+ if(group.pending)return notify('請先完成活動上載。');if(group.queue.length)return notify('尚有未同步的紀錄，請先連線。');
  box('解除此裝置配對？','<p>本機會恢復配對前的設定、PIN 及紀錄。共用排行榜會保留。請先記下配對碼。</p>',cancel+btn('unlink','確認解除','red'))
 }
+actions.retrySync=async()=>{let ok=await syncNow();readyText();notify(ok?'已連接雲端。':'無法連線，請切換 Wi-Fi 或使用手機熱點。')};
+actions.checkSync=async()=>{
+ if(working)return;working=true;
+ const el=$('checkResult');el.textContent='正在測試建立及讀取活動…';
+ try{
+ const code=randomHex(16),s=await session(code),owner=randomHex(),test={pending:await hash(owner),vault:{sample:b64(crypto.getRandomValues(new Uint8Array(1900)))},config:defaults};
+ await registerRoom(test,s);
+ try{
+ const d=await callSync(await session(code),{op:'read',pair:true});
+ if((await unseal(s,'vault',d.vault)).sample!==test.vault.sample)throw Error('讀取測試失敗。')
+ }finally{await callSync(s,{op:'removeTest',owner})}
+ el.textContent='測試成功 · 可建立及讀取活動'
+ }catch(e){el.textContent=e.message}
+ finally{working=false}
+};
 if(group){hydrate();syncNow()}
 badge();
 setInterval(()=>{if(group&&!document.hidden)syncNow()},5000);
@@ -452,7 +482,7 @@ window.addEventListener('online',syncNow);
 window.addEventListener('offline',()=>{online=false;badge()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
 if(!group&&typeof navigator!=='undefined'&&typeof location!=='undefined'){
- callSync({room:randomHex()},{op:'read'}).catch(e=>{
+ callSync({room:randomHex()},{op:'ping'}).then(()=>{if(!group)$('syncStatus').textContent='雲端可用 · 配對'}).catch(e=>{
  if(!group)$('syncStatus').textContent=e.message.startsWith('找不到活動')?'雲端可用 · 配對':'本機模式 · 未連線'
  })
 }
