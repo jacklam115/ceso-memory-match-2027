@@ -90,10 +90,11 @@ input[type=range]{width:100%;min-height:38px}input[type=checkbox]{width:26px;hei
 #rankNote{font-size:max(14px,.82em)}
 img{-webkit-touch-callout:none}
 @media(max-height:600px){.panel:not(.wide){padding:17px 25px}.field{margin-top:.4em!important}.panel .actions{margin-top:.8em}}
+#syncStatus{position:absolute;right:1.3vw;top:max(8px,env(safe-area-inset-top));background:#720f23db;color:#fff1bb;border:1px solid #edc375;box-shadow:none;font-size:15px;min-height:44px;padding:6px 14px;z-index:4}.ops{gap:.45em}.ops button{padding:.4em .72em;min-height:44px}
 </style></head>
 <body><main id="app">
 <canvas id="sky"></canvas>
-<section id="home"><div class="brand">CESO ✦ 2027</div><h1><i>新</i>年<span>對對</span>碰</h1>
+<section id="home"><button id="syncStatus" data-do="status"></button><div class="brand">CESO ✦ 2027</div><h1><i>新</i>年<span>對對</span>碰</h1>
 <div id="cast"></div><div class="stage"><button id="start" class="gold" data-do="join" data-icon="play">開始遊戲</button>
 <div class="menu"><button data-do="ranking" data-icon="cup">排行榜</button><button data-do="settings" data-icon="gear">設定</button></div></div></section>
 <section id="game" hidden><div class="bar">
@@ -114,8 +115,8 @@ img{-webkit-touch-callout:none}
 <label for="effects" class="opt">遊戲音效 <output id="effectsV"></output></label><input id="effects" type="range" min="0" max="100"></div>
 <div><h3>獎品設定</h3><label class="opt">啟用獎品<input type="checkbox" id="awards"></label>
 <div id="levels"></div><p class="hint">每對相同圖案計一組。只頒發達標的最高獎項，門檻由 A 至 C 遞減。取消勾選可停用個別獎項。</p></div>
-</div><p class="hint">紀錄只儲存於此瀏覽器。活動完成後請匯出並清除個人資料。</p></div>
-<div class="ops"><button type="button" id="listen" data-do="listen" data-icon="play">試聽音樂</button><button type="button" data-do="export" data-icon="down">匯出 CSV</button><button type="button" data-do="reset" class="red">清空排行榜</button></div>
+</div><p class="hint" id="syncHint"></p></div>
+<div class="ops"><button type="button" data-do="cloud" id="syncBtn">雲端配對</button><button type="button" data-do="disconnect" id="unlinkBtn" hidden>解除配對</button><button type="button" id="listen" data-do="listen" data-icon="play">試聽音樂</button><button type="button" data-do="export" data-icon="down">匯出 CSV</button><button type="button" data-do="reset" class="red">清空排行榜</button></div>
 </form></section>
 <div id="celebrate" hidden aria-live="polite"></div>
 <div id="layer" class="layer" hidden><form class="panel" role="dialog" aria-modal="true" aria-labelledby="title" id="dialog" autocomplete="off"></form></div>
@@ -153,7 +154,7 @@ let s=crypto.subtle,salt=b64(crypto.getRandomValues(new Uint8Array(16))),iv=cryp
 let key=await getKey(pin,salt),pair=await s.generateKey({...rsa,modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,['encrypt','decrypt']);
 let data={salt,iv:b64(iv),pub:b64(await s.exportKey('spki',pair.publicKey)),box:b64(await s.encrypt({name:'AES-GCM',iv},key,await s.exportKey('pkcs8',pair.privateKey)))};
 save('pin',data);auth=data;return pair.privateKey}
-async function login(pin){let s=crypto.subtle,k=await getKey(pin,auth.salt);return s.importKey('pkcs8',await s.decrypt({name:'AES-GCM',iv:bytes(auth.iv)},k,bytes(auth.box)),rsa,false,['decrypt'])}
+async function login(pin,authData=auth){let auth=authData;let s=crypto.subtle,k=await getKey(pin,auth.salt);return s.importKey('pkcs8',await s.decrypt({name:'AES-GCM',iv:bytes(auth.iv)},k,bytes(auth.box)),rsa,false,['decrypt'])}
 async function hideID(id){let s=crypto.subtle,k=await s.importKey('spki',bytes(auth.pub),rsa,false,['encrypt']);return b64(await s.encrypt({name:rsa.name},k,enc.encode(id)))}
 function unlock(){try{audio ||=new (window.AudioContext||window.webkitAudioContext)();if(audio.state!=='running')audio.resume().catch(()=>{})}catch{}}
 function note(f,t=0,d=.2,v=.18,out=null,shape='sine'){
@@ -204,7 +205,7 @@ $('dialog').onsubmit=async e=>{e.preventDefault();if(!submit)return;let id=seria
 }
 function show(id){closeBox();pageName=id;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!==id);$('celebrate').hidden=true}
 function later(fn,t){let v=serial;waiters.push(setTimeout(()=>{if(v===serial)fn()},t))}
-function leave(){clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
+function leave(){if(group)cfg=group.config;clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
 const pinField=(id,label)=>'<label class="field" for="'+id+'">'+label+'</label><input type="password" id="'+id+'" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" pattern="[0-9]{6,12}" required>';
 function gate(target){
 if(!window.crypto?.subtle)return box('需要安全連線','<p>請用 Safari 透過 HTTPS 開啟遊戲，以保護學生資料。</p>',homeBtn);
@@ -216,13 +217,13 @@ if(document.hidden){leave();return}if(target==='join'){admin=null;join()}else se
 }])}
 function join(){
 leave();if(!auth)return gate('join');
-box('準備好挑戰嗎？','<p>'+(cfg.pre?'先預覽 '+cfg.pre+' 秒，再於':'於')+cfg.seconds+' 秒內找出相同的吉祥物！</p><label class="field" for="name">姓名（排行榜公開顯示）</label><input id="name" maxlength="32" required placeholder="請輸入姓名" autocomplete="off"><label class="field" for="sid">學生編號</label><input id="sid" required minlength="5" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="請輸入學號"><p class="hint">主辦方會在此裝置儲存姓名、學號及遊戲紀錄，以供排名及核對獎品。排行榜只顯示學號末四位。</p>',homeBtn,['開始挑戰',async()=>{
+box('準備好挑戰嗎？','<p>'+(cfg.pre?'先預覽 '+cfg.pre+' 秒，再於':'於')+cfg.seconds+' 秒內找出相同的吉祥物！</p><label class="field" for="name">姓名（排行榜公開顯示）</label><input id="name" maxlength="32" required placeholder="請輸入姓名" autocomplete="off"><label class="field" for="sid">學生編號</label><input id="sid" required minlength="5" maxlength="24" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="請輸入學號"><p class="hint">主辦方會在'+(group?'本機和雲端加密同步姓名、學號及成績，供已配對裝置排名及核對獎品。':'此裝置儲存姓名、學號及遊戲紀錄，以供排名及核對獎品。')+'排行榜只顯示學號末四位。</p>',homeBtn,['開始挑戰',async()=>{
 let name=$('name').value.trim(),id=$('sid').value.trim();if(!name||!/^[-A-Za-z0-9]{5,24}$/.test(id)||!/[a-z0-9]/i.test(id))throw Error('請填寫姓名及有效學號（5 至 24 位英文字母、數字或連字號）。');
 unlock();let encrypted=await hideID(id);await ready;if(document.hidden){leave();return}player={name,last:id.slice(-4),encrypted};start()
 }])}
 let timer,deck,first,count,endTime,remain,prior,miss,roundStart;
 const timeStr=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
-function start(){
+function start(){roundEpoch=group?.epoch;
 show('game');music(cfg.music);count=0;first=miss=null;$('pairs').textContent='0 / 20';
 deck=Array.from({length:40},(_,i)=>i%20);for(let i=39;i;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
 deck.forEach((id,i)=>{let b=document.createElement('button');b.className='tile';b.dataset.id=id;b.setAttribute('aria-label','卡牌 '+(i+1));b.innerHTML='<span class="inner"><span class="face back"></span><span class="face front">'+img(id)+'</span></span>';b.onclick=()=>flip(b);if(cfg.pre)b.classList.add('open');$('board').append(b)});
@@ -253,11 +254,11 @@ function resume(){if(state!=='paused')return;unlock();closeBox();$('board').styl
 function tier(n){return cfg.awards&&['A','B','C'].find(k=>cfg[k]&&n>=cfg[k])||''}
 const dateFmt=new Intl.DateTimeFormat('zh-HK',{timeZone:'Asia/Hong_Kong',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function rankView(current=null,auto=false){
-show('ranks');let index=rows.indexOf(current),list=$('list');list.replaceChildren();$('rankHome').hidden=$('rankStart').hidden=auto;$('myRank').hidden=!auto;$('myRank').textContent='你的排名　#'+(index+1);
+show('ranks');let index=rows.indexOf(current),list=$('list');list.replaceChildren();$('rankHome').hidden=$('rankStart').hidden=auto;$('myRank').hidden=!auto;$('myRank').textContent=index<0?'本局未上榜':'你的排名　#'+(index+1);
 let frag=document.createDocumentFragment();rows.forEach((r,i)=>{let el=document.createElement('div');el.className='row'+(i===index?' current':'');
 [i+1,r.name,'•••• '+r.last,dateFmt.format(r.at),timeStr(r.ms/1000),r.pairs+' 對'].forEach((s,j)=>{let v=document.createElement(j===0||j===5?'b':'span');v.textContent=s;if(!j)v.className='place';el.append(v)});frag.append(el)});
 list.append(frag);if(!rows.length)list.innerHTML='<div class="empty">'+icon('cup')+'<h3>等你來挑戰！</h3><p>完成第一局即可上榜。</p></div>';
-$('rankNote').textContent='共 '+rows.length+' 局　·　配對較多者優先，同對數按用時較短、完成較早排序';
+$('rankNote').textContent=(group?(online?'共用榜':'離線暫存')+' · ':'')+'共 '+rows.length+' 局　·　配對較多者優先，同對數按用時較短、完成較早排序';
 list.scrollTop=0;if(index<0)return;let target=list.children[index],dest=Math.min(list.scrollHeight-list.clientHeight,Math.max(0,target.offsetTop-list.firstChild.offsetTop-(list.clientHeight-target.offsetHeight)/2));
 if(!auto||reduced){list.scrollTop=dest;target.classList.add('arrive');return}
 let from=dest===0?Math.min(220,list.scrollHeight-list.clientHeight):0,v=serial;list.scrollTop=from;
@@ -268,18 +269,18 @@ sound(prize?[523,659,784,1047,1319,1568,2093]:[392,494,587,784,988],.115)}
 function finish(){
 if(state!=='play')return;state='result';clearInterval(timer);quiet();$('pause').disabled=true;
 let ms=Math.round(cfg.seconds*1000-Math.max(0,endTime-performance.now()));$('time').textContent=timeStr(Math.ceil((cfg.seconds*1000-ms)/1000));let prize=tier(count);
-latest={...player,ms,at:Date.now(),started:roundStart,pairs:count,prize,limit:cfg.seconds,preview:cfg.pre};player=null;rows.push(latest);rows.sort((a,b)=>b.pairs-a.pairs||a.ms-b.ms||a.at-b.at);
-try{save('rows',rows)}catch{notify('儲存失敗，此局只保留至重新載入。請通知工作人員。')}
+latest={...player,ms,at:Date.now(),started:roundStart,pairs:count,prize,limit:cfg.seconds,preview:cfg.pre};player=null;if(group){latest.uid=randomHex();if(roundEpoch===group.epoch){group.queue.push(latest);persistGroup();badge();syncNow()}else notify('排行榜已重設，此局不列入新榜。')}if(!group||roundEpoch===group.epoch)rows.push(latest);rows.sort((a,b)=>b.pairs-a.pairs||a.ms-b.ms||a.at-b.at);
+if(!group)try{save('rows',rows)}catch{notify('儲存失敗，此局只保留至重新載入。請通知工作人員。')}
 cheer(count?'恭喜你！':'挑戰完成！',count+' / 20 對','成功配對');
 later(()=>rankView(latest,true),2100);
 if(cfg.awards)later(()=>cheer(prize?'恭喜獲得':'謝謝參與！',prize?prize+' 獎':'再接再厲',prize?'請向工作人員領獎':'今次未達領獎門檻',!!prize),5350);
 later(()=>{$('celebrate').hidden=true;$('pause').disabled=false;
-box('挑戰完成','<p class="big">'+count+' 對　·　第 '+(rows.indexOf(latest)+1)+' 名</p><p>用時 '+timeStr(ms/1000)+(cfg.awards?'　｜　'+(prize?prize+' 獎':'未達獎項門檻'):'')+'</p><p id="who"></p>',btn('join','再玩一次','red','play')+homeBtn+btn('mine','排行榜','','cup'));$('who').textContent=latest.name+'　•••• '+latest.last},cfg.awards?8300:5400)}
+box('挑戰完成','<p class="big">'+count+' 對　·　'+(rows.includes(latest)?'第 '+(rows.indexOf(latest)+1)+' 名':'本局未上榜')+'</p><p>用時 '+timeStr(ms/1000)+(cfg.awards?'　｜　'+(prize?prize+' 獎':'未達獎項門檻'):'')+'</p><p id="who"></p>',btn('join','再玩一次','red','play')+homeBtn+btn('mine','排行榜','','cup'));$('who').textContent=latest.name+'　•••• '+latest.last},cfg.awards?8300:5400)}
 const levels=['A','B','C'];
 $('levels').innerHTML=levels.map(k=>'<div class="opt"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="on'+k+'">'+k+' 獎</label><label>至少 <input id="'+k+'" type="number" inputmode="numeric" min="1" max="20" required> 對</label></div>').join('');
 function switches(){for(let k of levels){$('on'+k).disabled=!$('awards').checked;$(k).disabled=!$('awards').checked||!$('on'+k).checked}}
 $('config').onchange=switches;
-function settings(){
+function settings(){if(group){cfg=group.config;editRev=group.revision}$('unlinkBtn').hidden=!group;badge();
 show('prefs');touch();$('prefs').querySelector('.scroll').scrollTop=0;
 for(let k of ['pre','seconds','music','effects'])$(k).value=cfg[k];
 for(let k of ['music','effects'])$(k+'V').textContent=cfg[k]+'%';
@@ -292,8 +293,9 @@ $('config').onsubmit=e=>{
 e.preventDefault();if(!admin)return;let c={};for(let k of ['pre','seconds','music','effects'])c[k]=+$(k).value;c.awards=$('awards').checked;
 let prev=21;for(let k of levels){c[k]=$('on'+k).checked?(c.awards?+$(k).value:cfg[k]||defaults[k]):0;if(!c[k])continue;if(c.awards&&c[k]>=prev)return notify('請按 A、B、C 由高至低設定不同門檻。');prev=c[k]}
 if(prev===21)c.awards=false;
-try{save('settings',c);cfg=c;leave();notify('已儲存設定')}catch{notify('儲存失敗，請檢查瀏覽器儲存權限。')}};
+if(group)return adminChange('save',c);try{save('settings',c);cfg=c;leave();notify('已儲存設定')}catch{notify('儲存失敗，請檢查瀏覽器儲存權限。')}};
 async function download(){
+if(group){try{await syncFresh();if(group.queue.length)await syncFresh()}catch{return notify('請先連線並完成同步。')}if(group.queue.length)return notify('仍在同步，請稍後再試。')}
 if(!admin||!rows.length)return notify('沒有可匯出的紀錄');
 quiet();let v=serial;box('正在準備紀錄','<p>請稍候…</p>',cancel);
 try{
@@ -305,21 +307,159 @@ let url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-
 box('匯出排行榜','<p>共 '+rows.length+' 局，包含完整學號。請妥善保管檔案。</p><p class="hint">以文字格式匯入學號欄，可保留開首的零。</p>',cancel+'<a id="download" download="CESO-ranking-'+Date.now()+'.csv" href="'+url+'">下載 CSV</a>');$('download').onclick=()=>{setTimeout(closeBox,150);setTimeout(()=>URL.revokeObjectURL(url),30000)}
 }catch{notify('匯出失敗，請重新登入。');closeBox()}}
 const actions={
+cloud:pairing,createGroup:()=>pairEvent(true),pair:()=>pairEvent(false),disconnect,
+status:()=>{if(group){syncNow();return notify(online?'共用模式 · 每 5 秒同步。配對碼可在設定查看。':'暫時離線，重新連線後會自動同步。')}if(auth)actions.settings();else pairing()},
+unlink:()=>{if(!admin||!group||group.queue.length)return;save('group',null);location.reload()},
 join,home:leave,ranking:()=>{leave();rankView()},mine:()=>{leave();rankView(latest)},settings:()=>{leave();gate('settings')},
 pause,resume,quit:()=>box('放棄這一局？','<p>本局進度不會記入排行榜。</p>',btn('pauseBox','取消')+btn('home','確認離開','red')),pauseBox,close:closeBox,
 listen:()=>{if(testing)return quiet();unlock();if(!+$('music').value)return notify('請先提高音量');music(+$('music').value);testing=true;$('listen').innerHTML=icon('pause')+'停止試聽'},
-export:download,reset:()=>{if(!admin)return;quiet();box('清空排行榜？','<p>將永久刪除此裝置的 '+rows.length+' 筆紀錄，包括姓名及學號。此操作無法復原。</p>',cancel+btn('clear','確認清空','red'))},
-clear:()=>{if(!admin)return;try{save('rows',[]);rows=[];latest=null;closeBox();notify('已清空排行榜')}catch{notify('清除失敗')}}};
+export:download,reset:()=>{if(!admin)return;quiet();box('清空排行榜？',group?'<p>將永久清空共用排行榜，包括所有裝置的姓名及學號。離線裝置重新連線後亦會清除舊局。操作無法復原。</p>':'<p>將永久刪除此裝置的 '+rows.length+' 筆紀錄，包括姓名及學號。此操作無法復原。</p>',cancel+btn('clear','確認清空','red'))},
+clear:()=>{if(!admin)return;if(group)return adminChange('reset');try{save('rows',[]);rows=[];latest=null;closeBox();notify('已清空排行榜')}catch{notify('清除失敗')}}};
 let lockTimer;function touch(){clearTimeout(lockTimer);if(pageName==='prefs')lockTimer=setTimeout(leave,120000)}
 document.addEventListener('pointerdown',touch);document.addEventListener('keydown',touch);
 document.addEventListener('click',e=>{let b=e.target.closest('[data-do]');if(!b||b.disabled||(!$('layer').hidden&&!$('layer').contains(b)))return;actions[b.dataset.do]?.();touch()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();if(pageName==='prefs'||$('sid')||$('pin'))leave();quiet()}});
 window.addEventListener('pagehide',()=>{pause();if(pageName==='prefs')leave()});
 window.addEventListener('resize',()=>{if(innerHeight>innerWidth)pause()});
+const endpoint='https://ceso-match-sync-27.engaginggame128.chatgpt.site/sync';
+const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
+const randomHex=(n=32)=>hex(crypto.getRandomValues(new Uint8Array(n)));
+const hash=async x=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(x))));
+async function session(code){
+ return {room:await hash('read/'+code),key:await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode('data/'+code)),'AES-GCM',false,['encrypt','decrypt'])}
+}
+async function seal(s,label,value){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(label)},s.key,enc.encode(JSON.stringify(value)));
+ return b64(new Uint8Array([...iv,...new Uint8Array(ct)]))
+}
+async function unseal(s,label,str){
+ const a=bytes(str);return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(0,12),additionalData:enc.encode(label)},s.key,a.slice(12))))
+}
+async function callSync(s,p){
+ const abort=new AbortController(),t=setTimeout(()=>abort.abort(),10000);
+ try{
+ const r=await fetch(endpoint,{method:'POST',body:JSON.stringify({...p,room:s.room}),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:abort.signal});
+ if(!r.headers.get('content-type')?.includes('application/json'))throw Error('同步服務未能連接。');if(!r.ok)throw Error(r.status===409?'內容已更新，請重新開啟設定。':r.status===404?'找不到活動，請核對配對碼。':'同步服務未能連接。');
+ return await r.json()
+ }finally{clearTimeout(t)}
+}
+let group=read('group',null),linkKey,online=false,busy=null,editRev,roundEpoch,working=false;
+const sorted=list=>list.sort((a,b)=>b.pairs-a.pairs||a.ms-b.ms||a.at-b.at||a.uid.localeCompare(b.uid));
+function badge(){
+ $('syncStatus').textContent=!group?'本機模式 · 配對':(online?'已連線':'未連線')+(group.queue.length?' · '+group.queue.length+' 局待同步':online?' · 共用排行榜':' · 暫存於本機');
+ $('syncHint').textContent=group?'共用模式 · 設定會在下一局套用至所有已配對裝置。活動後請匯出及清空紀錄。':'本機模式 · 設定及紀錄只儲存於此裝置。';
+ $('syncBtn').textContent=group?'配對碼':'雲端配對'
+}
+function persistGroup(){
+ try{save('group',group)}catch{notify('本機空間不足，請勿關閉遊戲，並通知工作人員。')}
+}
+function hydrate(){
+ auth=group.vault.auth;cfg=group.config;rows=sorted([...group.results,...group.queue]);badge()
+}
+const ownerToken=async()=>dec.decode(await crypto.subtle.decrypt({name:rsa.name},admin,bytes(group.vault.owner)));
+async function updateCloud(){
+ let g=group,s=linkKey??=await session(g.code),changed=false,reset=false;
+ do{
+ let v=await callSync(s,{op:'read',after:g.after,revision:g.revision,epoch:g.epoch});
+ if(group!==g)return;
+ if(v.epoch!==g.epoch){g.after=0;g.queue=[];g.results=[];g.epoch=v.epoch;changed=reset=true}
+ if(v.config){g.config=await unseal(s,'settings',v.config);g.revision=v.revision;changed=true}
+ for(let entry of v.rows){
+ let row=await unseal(s,v.epoch+'/'+entry.uid,entry.payload);
+ if(row.uid!==entry.uid)throw Error('紀錄驗證失敗');
+ let local=g.queue.find(x=>x.uid===row.uid);
+ g.results.push(local||row);g.queue=g.queue.filter(x=>x.uid!==row.uid);g.after=entry.seq;changed=true
+ }
+ if(v.rows.length<100)break
+ }while(true)
+ if(changed){
+ persistGroup();rows=sorted([...g.results,...g.queue]);
+ if(state==='idle'&&pageName!=='prefs'&&$('layer').hidden)cfg=g.config;
+ if(pageName==='ranks'&&state==='idle'){let top=$('list').scrollTop;rankView();$('list').scrollTop=top}
+ if(reset)notify('主辦方已重設排行榜。')
+ }
+ online=true;badge();
+ for(let row of g.queue.slice(0,20)){
+ const payload=await seal(s,g.epoch+'/'+row.uid,row);
+ await callSync(s,{op:'add',epoch:g.epoch,uid:row.uid,payload})
+ }
+}
+function syncNow(){
+ if(!group)return Promise.resolve(false);
+ if(busy)return busy;
+ busy=updateCloud().then(()=>true).catch(()=>{online=false;badge();return false}).finally(()=>busy=null);
+ return busy
+}
+async function syncFresh(){
+ if(busy)await busy;
+ if(!await syncNow())throw Error('請檢查網絡連線，然後再試。')
+}
+function pairing(){
+ if(auth&&!admin)return actions.settings();
+ if(group){
+ if(!admin)return;
+ box('裝置配對','<p>在其他 iPad 點選「本機模式 · 配對」，輸入以下配對碼和本活動的主辦方 PIN。</p><p id="codeText" style="font:700 20px monospace;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere"></p><p class="hint">只供工作人員使用。請勿分享給玩家。</p>',btn('close','完成','red'));
+ $('codeText').textContent=group.code.match(/.{4}/g).join(' ');return
+ }
+ box('共用排行榜','<p>第一部 iPad 建立活動，其餘裝置加入同一活動。原有本機紀錄會獨立保留，不會上載。</p><p class="hint">建立活動會沿用這部 iPad 的 PIN 及已儲存設定。</p>',(admin?cancel:homeBtn)+btn('pair','加入活動','red')+(admin?btn('createGroup','建立活動'):btn('settings','設定 PIN')))
+}
+function pairEvent(create){
+ if(group||create&&!admin)return;
+ let v=serial;
+ box(create?'建立共用活動':'加入共用活動',create?'<p>將建立全新的排行榜。請保管好配對碼及主辦方 PIN。</p>':'<label class="field" for="pairCode">活動配對碼</label><input id="pairCode" autocomplete="off" autocorrect="off" spellcheck="false" required maxlength="50">'+pinField('eventPin','活動主辦方 PIN'),admin?cancel:homeBtn,[create?'確認建立':'確認加入',async()=>{
+ let code=create?randomHex(16):$('pairCode').value.toLowerCase().replace(/[\s-]/g,'');
+ if(!/^[a-f0-9]{32}$/.test(code))throw Error('請輸入完整的 32 位配對碼。');
+ let s=await session(code),vault,config,epoch=1,revision=1,unlockKey=admin;
+ if(create){
+ const owner=randomHex();vault={auth,owner:await hideID(owner)};config=cfg;
+ await callSync(s,{op:'create',owner,vault:await seal(s,'vault',vault),config:await seal(s,'settings',cfg)})
+ }else{
+ const data=await callSync(s,{op:'read',pair:true});
+ vault=await unseal(s,'vault',data.vault);config=await unseal(s,'settings',data.config);epoch=data.epoch;revision=data.revision;
+ try{unlockKey=await login($('eventPin').value,vault.auth)}catch{throw Error('活動 PIN 不正確。')}
+ }
+ if(v!==serial||document.hidden)return;
+ let g={code,vault,config,epoch,revision,queue:[],results:[],after:0};
+ save('group',g);group=g;linkKey=s;hydrate();latest=null;leave();syncNow();
+ if(create){admin=unlockKey;settings();pairing()}else notify('已加入共用活動。')
+ }])
+}
+async function adminChange(op,c){
+ if(!admin||working)return;
+ working=true;
+ try{
+ const epoch=group.epoch,rev=editRev,v=serial;
+ await syncFresh();
+ if(!admin||v!==serial)return;
+ if(epoch!==group.epoch||op==='save'&&rev!==group.revision)throw Error('其他裝置已更新資料，請重新開啟設定。');
+ const owner=await ownerToken(),config=c?await seal(linkKey,'settings',c):null;
+ if(!admin||v!==serial)return;
+ await callSync(linkKey,{op,epoch,revision:rev,owner,config});
+ await syncFresh();
+ if(v===serial){leave();notify(op==='save'?'設定已同步，下局生效。':'已重設所有已配對裝置的排行榜。')}
+ }catch(e){notify(e.message||'操作未完成，請重新連線。')}finally{working=false}
+}
+function disconnect(){
+ if(!admin||!group)return;
+ if(group.queue.length)return notify('尚有未同步的紀錄，請先連線。');
+ box('解除此裝置配對？','<p>本機會恢復配對前的設定、PIN 及紀錄。共用排行榜會保留。請先記下配對碼。</p>',cancel+btn('unlink','確認解除','red'))
+}
+if(group){hydrate();syncNow()}
+badge();
+setInterval(()=>{if(group&&!document.hidden)syncNow()},5000);
+window.addEventListener('online',syncNow);
+window.addEventListener('offline',()=>{online=false;badge()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
+if(!group&&typeof navigator!=='undefined'&&typeof location!=='undefined'){
+ callSync({room:randomHex()},{op:'read'}).catch(e=>{
+ if(!group)$('syncStatus').textContent=e.message.startsWith('找不到活動')?'雲端可用 · 配對':'本機模式 · 未連線'
+ })
+}
 </script><script>
 if('serviceWorker' in navigator && location.protocol==='https:'){
 window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(()=>navigator.serviceWorker.ready).then(()=>{
-if(!localStorage.getItem('ceso27.cached')){notify('已準備好離線遊玩');localStorage.setItem('ceso27.cached','1')}
+if(!localStorage.getItem('ceso27.cached')){if(!localStorage.getItem('ceso27.v12.group'))notify('遊戲已就緒，亦支援離線遊玩。');localStorage.setItem('ceso27.cached','1')}
 }).catch(()=>notify('離線快取未完成，請保持網絡連線。')))
 }
 </script></body></html>
