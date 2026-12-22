@@ -91,6 +91,12 @@ input[type=range]{width:100%;min-height:38px}input[type=checkbox]{width:26px;hei
 img{-webkit-touch-callout:none}
 @media(max-height:600px){.panel:not(.wide){padding:17px 25px}.field{margin-top:.4em!important}.panel .actions{margin-top:.8em}}
 #syncStatus{position:absolute;right:1.3vw;top:max(8px,env(safe-area-inset-top));background:#720f23db;color:#fff1bb;border:1px solid #edc375;box-shadow:none;font-size:15px;min-height:44px;padding:6px 14px;z-index:4}.ops{gap:.45em}.ops button{padding:.4em .72em;min-height:44px}
+#intro{position:absolute;inset:0;z-index:5;display:grid;place-content:center;justify-items:center;gap:4vh;background:radial-gradient(ellipse,#dc3b21a6,#72001960)}
+#intro b{letter-spacing:.18em;font-size:clamp(24px,4.2vw,58px);text-shadow:0 4px #961527;color:#fff5ce}
+#intro span{display:grid;place-items:center;width:47vh;height:47vh;border-radius:50%;border:1vh double #ffd475;box-shadow:0 0 0 1vh #9a112488,0 0 6vh #ffa62170,inset 0 0 5vh #7c091e;background:radial-gradient(#ee5430,#b40d20);font:900 33vh/1 Georgia,serif;color:#ffe798;text-shadow:0 .8vh #ae3418,0 1.3vh #790b1d;animation:pop .32s ease-out}
+#intro small{font-size:clamp(18px,2.5vw,38px);color:#ffefbd}
+#skipPrize{justify-self:center;margin-top:2vh;min-height:54px;min-width:150px;font-size:clamp(19px,2vw,32px)}
+#game.waiting{visibility:hidden}
 </style></head>
 <body><main id="app">
 <canvas id="sky"></canvas>
@@ -118,7 +124,7 @@ img{-webkit-touch-callout:none}
 </div><p class="hint" id="syncHint"></p></div>
 <div class="ops"><button type="button" data-do="cloud" id="syncBtn">雲端配對</button><button type="button" data-do="disconnect" id="unlinkBtn" hidden>解除配對</button><button type="button" id="listen" data-do="listen" data-icon="play">試聽音樂</button><button type="button" data-do="export" data-icon="down">匯出 CSV</button><button type="button" data-do="reset" class="red">清空排行榜</button></div>
 </form></section>
-<div id="celebrate" hidden aria-live="polite"></div>
+<div id="intro" hidden role="timer" aria-live="polite"></div><div id="celebrate" hidden aria-live="polite"></div>
 <div id="layer" class="layer" hidden><form class="panel" role="dialog" aria-modal="true" aria-labelledby="title" id="dialog" autocomplete="off"></form></div>
 <canvas id="fx"></canvas><div id="alert" hidden role="status"></div><div id="turn"><span data-icon="rotate"></span>請將裝置轉至橫向</div>
 </main>
@@ -205,7 +211,8 @@ $('dialog').onsubmit=async e=>{e.preventDefault();if(!submit)return;let id=seria
 }
 function show(id){closeBox();pageName=id;document.querySelectorAll('section').forEach(e=>e.hidden=e.id!==id);$('celebrate').hidden=true}
 function later(fn,t){let v=serial;waiters.push(setTimeout(()=>{if(v===serial)fn()},t))}
-function leave(){if(group)cfg=group.config;clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
+let lastDigit,skipPrize=null;
+function leave(){$('intro').hidden=true;$('game').classList.remove('waiting');skipPrize=null;if(group)cfg=group.config;clearTimeout(lockTimer);$('pause').disabled=false;$('board').style.visibility='';serial++;waiters.forEach(clearTimeout);waiters=[];quiet();clearInterval(timer);state='idle';player=null;admin=null;bits=[];fxc.clearRect(0,0,fx.width,fx.height);$('board').replaceChildren();show('home')}
 const pinField=(id,label)=>'<label class="field" for="'+id+'">'+label+'</label><input type="password" id="'+id+'" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" pattern="[0-9]{6,12}" required>';
 function gate(target){
 if(!window.crypto?.subtle)return box('需要安全連線','<p>請用 Safari 透過 HTTPS 開啟遊戲，以保護學生資料。</p>',homeBtn);
@@ -224,13 +231,27 @@ unlock();let encrypted=await hideID(id);await ready;if(document.hidden){leave();
 let timer,deck,first,count,endTime,remain,prior,miss,roundStart;
 const timeStr=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 function start(){roundEpoch=group?.epoch;
-show('game');music(cfg.music);count=0;first=miss=null;$('pairs').textContent='0 / 20';
+show('game');$('game').classList.add('waiting');lastDigit=0;count=0;first=miss=null;$('pairs').textContent='0 / 20';
 deck=Array.from({length:40},(_,i)=>i%20);for(let i=39;i;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
 deck.forEach((id,i)=>{let b=document.createElement('button');b.className='tile';b.dataset.id=id;b.setAttribute('aria-label','卡牌 '+(i+1));b.innerHTML='<span class="inner"><span class="face back"></span><span class="face front">'+img(id)+'</span></span>';b.onclick=()=>flip(b);if(cfg.pre)b.classList.add('open');$('board').append(b)});
-roundStart=Date.now();setPhase(cfg.pre?'preview':'play',cfg.pre||cfg.seconds);timer=setInterval(tick,50);tick()}
+setPhase('intro',3);timer=setInterval(tick,50);tick()}
 function setPhase(s,t){state=s;endTime=performance.now()+t*1000;$('phase').textContent=s==='preview'?'記住位置':s==='cover'?'準備':'剩餘時間'}
 function tick(){
-if(!['preview','cover','play'].includes(state))return;let now=performance.now(),r=Math.max(0,endTime-now);
+if(!['intro','preview','cover','play'].includes(state))return;let now=performance.now(),r=Math.max(0,endTime-now);
+if(state==='intro'){
+ const digit=Math.ceil(r/1000);
+ if(digit){
+ $('intro').hidden=false;
+ if(lastDigit!==digit){
+ lastDigit=digit;
+ $('intro').innerHTML='<b>準備好！</b><span>'+digit+'</span><small>'+(cfg.pre?'記住每張卡的位置 · 預覽 '+cfg.pre+' 秒':'找出相同的吉祥物')+'</small>';
+ note([0,880,659,523][digit],0,.26,.25)
+ }
+ return
+ }
+ $('intro').hidden=true;$('game').classList.remove('waiting');sound([880,1175]);music(cfg.music);
+ roundStart=Date.now();setPhase(cfg.pre?'preview':'play',cfg.pre||cfg.seconds);return tick()
+}
 if(miss&&now>=miss.until){miss.cards.forEach(b=>b.classList.remove('open','miss'));miss=null}
 if(!r){
 if(state==='preview'){for(let b of $('board').children)b.classList.remove('open');setPhase('cover',.28);sound([520,780]);return}
@@ -247,10 +268,10 @@ if(a.dataset.id===b.dataset.id){for(let x of [a,b]){x.classList.add('done');x.di
 $('pairs').textContent=++count+' / 20';sound([659,880,1175]);if(count===20)finish()}
 else{miss={until:performance.now()+540,cards:[a,b]};a.classList.add('miss');b.classList.add('miss');sound([330,247])}}
 function pause(){
-if(!['preview','cover','play'].includes(state))return;tick();if(state==='result')return;
+if(!['intro','preview','cover','play'].includes(state))return;tick();$('intro').hidden=true;if(state==='result')return;
 prior=state;let now=performance.now();remain=endTime-now;if(miss)miss.left=miss.until-now;state='paused';quiet();$('board').style.visibility='hidden';pauseBox()}
 function pauseBox(){box('遊戲暫停','<p>成功配對 '+count+' / 20 組</p><p class="hint">計時已暫停，繼續後會保留目前進度。</p>',btn('quit','返回主頁')+btn('resume','繼續遊戲','red','play'))}
-function resume(){if(state!=='paused')return;unlock();closeBox();$('board').style.visibility='';state=prior;let t=performance.now();endTime=t+remain;if(miss)miss.until=t+miss.left;music(cfg.music);tick()}
+function resume(){if(state!=='paused')return;unlock();closeBox();$('board').style.visibility='';state=prior;let t=performance.now();endTime=t+remain;if(miss)miss.until=t+miss.left;if(state!=='intro')music(cfg.music);tick()}
 function tier(n){return cfg.awards&&['A','B','C'].find(k=>cfg[k]&&n>=cfg[k])||''}
 const dateFmt=new Intl.DateTimeFormat('zh-HK',{timeZone:'Asia/Hong_Kong',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function rankView(current=null,auto=false){
@@ -273,9 +294,15 @@ latest={...player,ms,at:Date.now(),started:roundStart,pairs:count,prize,limit:cf
 if(!group)try{save('rows',rows)}catch{notify('儲存失敗，此局只保留至重新載入。請通知工作人員。')}
 cheer(count?'恭喜你！':'挑戰完成！',count+' / 20 對','成功配對');
 later(()=>rankView(latest,true),2100);
-if(cfg.awards)later(()=>cheer(prize?'恭喜獲得':'謝謝參與！',prize?prize+' 獎':'再接再厲',prize?'請向工作人員領獎':'今次未達領獎門檻',!!prize),5350);
-later(()=>{$('celebrate').hidden=true;$('pause').disabled=false;
-box('挑戰完成','<p class="big">'+count+' 對　·　'+(rows.includes(latest)?'第 '+(rows.indexOf(latest)+1)+' 名':'本局未上榜')+'</p><p>用時 '+timeStr(ms/1000)+(cfg.awards?'　｜　'+(prize?prize+' 獎':'未達獎項門檻'):'')+'</p><p id="who"></p>',btn('join','再玩一次','red','play')+homeBtn+btn('mine','排行榜','','cup'));$('who').textContent=latest.name+'　•••• '+latest.last},cfg.awards?8300:5400)}
+if(cfg.awards)later(()=>{
+ cheer(prize?'恭喜獲得':'謝謝參與！',prize?prize+' 獎':'再接再厲',prize?'請向工作人員領獎':'今次未達領獎門檻',!!prize);
+ const skip=document.createElement('button');skip.type='button';skip.id='skipPrize';skip.textContent='跳過';skip.onclick=()=>skipPrize?.();$('celebrate').append(skip);
+ skipPrize=summary;later(()=>{if(skipPrize===summary)summary()},10000)
+},5350);
+else later(summary,5400);
+function summary(){
+ skipPrize=null;$('celebrate').hidden=true;$('pause').disabled=false;
+box('挑戰完成','<p class="big">'+count+' 對　·　'+(rows.includes(latest)?'第 '+(rows.indexOf(latest)+1)+' 名':'本局未上榜')+'</p><p>用時 '+timeStr(ms/1000)+(cfg.awards?'　｜　'+(prize?prize+' 獎':'未達獎項門檻'):'')+'</p><p id="who"></p>',btn('join','再玩一次','red','play')+homeBtn+btn('mine','排行榜','','cup'));$('who').textContent=latest.name+'　•••• '+latest.last}}
 const levels=['A','B','C'];
 $('levels').innerHTML=levels.map(k=>'<div class="opt"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="on'+k+'">'+k+' 獎</label><label>至少 <input id="'+k+'" type="number" inputmode="numeric" min="1" max="20" required> 對</label></div>').join('');
 function switches(){for(let k of levels){$('on'+k).disabled=!$('awards').checked;$(k).disabled=!$('awards').checked||!$('on'+k).checked}}
@@ -343,7 +370,7 @@ async function callSync(s,p){
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('同步服務未能連接。');if(!r.ok)throw Error(r.status===409?'內容已更新，請重新開啟設定。':r.status===404?'找不到活動，請核對配對碼。':'同步服務未能連接。');
  return await r.json()
  }catch(e){
- if(e.name==='AbortError'||e instanceof TypeError||e instanceof SyntaxError)throw Error('無法連接雲端。請檢查 Wi-Fi，或改用其他網絡後再試。')
+ if(e.name==='AbortError'||e instanceof TypeError||e instanceof SyntaxError)throw Error('此裝置暫時無法連接同步服務。仍可使用本機模式遊玩。')
  throw e
  }finally{clearTimeout(t)}
 }
@@ -460,7 +487,7 @@ function disconnect(){
  if(group.pending)return notify('請先完成活動上載。');if(group.queue.length)return notify('尚有未同步的紀錄，請先連線。');
  box('解除此裝置配對？','<p>本機會恢復配對前的設定、PIN 及紀錄。共用排行榜會保留。請先記下配對碼。</p>',cancel+btn('unlink','確認解除','red'))
 }
-actions.retrySync=async()=>{let ok=await syncNow();readyText();notify(ok?'已連接雲端。':'無法連線，請切換 Wi-Fi 或使用手機熱點。')};
+actions.retrySync=async()=>{let ok=await syncNow();readyText();notify(ok?'已連接雲端。':'暫時無法連接同步服務，系統會自動重試。')};
 actions.checkSync=async()=>{
  if(working)return;working=true;
  const el=$('checkResult');el.textContent='正在測試建立及讀取活動…';
